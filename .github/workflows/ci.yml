@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    name: Node 22 on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-15]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify zero runtime dependencies
+        run: node -e "const pkg = JSON.parse(require('node:fs').readFileSync('package.json','utf8')); if (Object.keys(pkg.dependencies || {}).length !== 0) { console.error('Unexpected dependencies'); process.exit(1); }"
+
+      - name: Run test suite
+        run: npm test

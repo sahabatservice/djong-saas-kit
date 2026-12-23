@@ -1,0 +1,28 @@
+{
+  "name": "djong-saas-kit",
+  "version": "0.1.0",
+  "description": "Zero-dependency full-stack multi-tenant SaaS starter template built on Node.js 22+ native APIs (node:http, node:sqlite, node:crypto, SSE, MCP).",
+  "type": "module",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "keywords": [
+    "saas",
+    "boilerplate",
+    "starter-kit",
+    "zero-dependency",
+    "nodejs",
+    "sqlite",
+    "mcp",
+    "multi-tenant",
+    "djong"
+  ],
+  "license": "MIT",
+  "dependencies": {}
+}

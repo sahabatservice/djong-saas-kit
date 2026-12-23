@@ -1,0 +1,19 @@
+services:
+  app:
+    build: .
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 3000
+      DB_PATH: /app/data/saas.sqlite
+      DJONG_SECRET: ${DJONG_SECRET:?Set DJONG_SECRET in your environment or .env file}
+      BILLING_WEBHOOK_SECRET: ${BILLING_WEBHOOK_SECRET:?Set BILLING_WEBHOOK_SECRET in your environment or .env file}
+      MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:-}
+    volumes:
+      - saas_data:/app/data
+    restart: unless-stopped
+
+volumes:
+  saas_data:
