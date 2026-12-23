@@ -31,6 +31,17 @@ const INSECURE_PLACEHOLDERS = new Set([
   'djong-secret',
 ]);
 
+/**
+ * Resolves a required runtime secret from configuration or generates an ephemeral
+ * development secret when not running in production.
+ *
+ * @param {object} params - Secret resolution parameters.
+ * @param {string|undefined} params.envValue - Configured environment or option value.
+ * @param {string} params.nodeEnv - Current Node environment name (e.g. `production`, `development`).
+ * @param {string} params.name - Environment variable name used in error messages.
+ * @returns {{ value: string, ephemeral: boolean }} Resolved secret string and whether it was ephemerally generated.
+ * @throws {Error} If running in production with a missing, short, or placeholder secret.
+ */
 export function resolveRuntimeSecret({ envValue, nodeEnv, name }) {
   const trimmed = typeof envValue === 'string' ? envValue.trim() : '';
   const isProd = nodeEnv === 'production';
@@ -53,6 +64,13 @@ export function resolveRuntimeSecret({ envValue, nodeEnv, name }) {
   return { value: randomBytes(32).toString('hex'), ephemeral: true };
 }
 
+/**
+ * Hashes a plaintext password using `scrypt` with a random 16-byte salt.
+ *
+ * @param {string} password - Plaintext password (minimum 8 characters).
+ * @returns {string} Encoded hash string in the format `scrypt$N$r$p$salt$derivedHex`.
+ * @throws {Error} If the password is not a string of at least 8 characters.
+ */
 export function hashPassword(password) {
   if (typeof password !== 'string' || password.length < 8) {
     throw new Error('Password must be at least 8 characters long.');
@@ -66,6 +84,13 @@ export function hashPassword(password) {
   return `scrypt$${SCRYPT_COST}$${SCRYPT_BLOCK_SIZE}$${SCRYPT_PARALLELIZATION}$${salt}$${derived}`;
 }
 
+/**
+ * Verifies a plaintext password against a stored `scrypt` hash in constant time.
+ *
+ * @param {string} password - Candidate plaintext password.
+ * @param {string} storedHash - Stored hash produced by `hashPassword`.
+ * @returns {boolean} True if the password matches the stored hash.
+ */
 export function verifyPassword(password, storedHash) {
   if (typeof password !== 'string' || typeof storedHash !== 'string') {
     return false;
@@ -88,6 +113,12 @@ export function verifyPassword(password, storedHash) {
   return timingSafeEqual(derived, expected);
 }
 
+/**
+ * Encodes a buffer or UTF-8 string into an unpadded URL-safe Base64 string.
+ *
+ * @param {Buffer|string} input - Data to encode.
+ * @returns {string} Base64url-encoded string.
+ */
 function base64UrlEncode(input) {
   const buf = Buffer.isBuffer(input) ? input : Buffer.from(String(input), 'utf8');
   return buf
@@ -97,12 +128,26 @@ function base64UrlEncode(input) {
     .replace(/\//g, '_');
 }
 
+/**
+ * Decodes a URL-safe Base64 string into a raw `Buffer`.
+ *
+ * @param {string} str - Base64url-encoded string.
+ * @returns {Buffer} Decoded bytes.
+ */
 function base64UrlDecode(str) {
   const padded = str.replace(/-/g, '+').replace(/_/g, '/');
   const padLen = (4 - (padded.length % 4)) % 4;
   return Buffer.from(padded + '='.repeat(padLen), 'base64');
 }
 
+/**
+ * Creates a stateless HS256 JWT manager with an in-memory revocation list.
+ *
+ * @param {object} options - Manager configuration.
+ * @param {string} options.secret - HMAC-SHA256 signing secret.
+ * @param {number} [options.tokenTtlSeconds=43200] - Default token lifetime in seconds (12 hours).
+ * @returns {{ signToken: Function, verifyToken: Function, revokeToken: Function, isRevoked: Function }} JWT signing, verification, and revocation helpers.
+ */
 export function createAuthManager({ secret, tokenTtlSeconds = 60 * 60 * 12 }) {
   const revokedTokens = new Map(); // jti -> expSeconds
 
@@ -199,6 +244,12 @@ export function createAuthManager({ secret, tokenTtlSeconds = 60 * 60 * 12 }) {
 // RFC 6238 TOTP (Base32 + HMAC-SHA1, 30s time step, 6 digits)
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
+/**
+ * Encodes a byte buffer into an unpadded RFC 4648 Base32 string.
+ *
+ * @param {Buffer|Uint8Array} buffer - Raw bytes to encode.
+ * @returns {string} Uppercase Base32-encoded string.
+ */
 export function base32Encode(buffer) {
   let bits = 0;
   let value = 0;
@@ -217,6 +268,13 @@ export function base32Encode(buffer) {
   return output;
 }
 
+/**
+ * Decodes an RFC 4648 Base32 string into a `Buffer`.
+ *
+ * @param {string} str - Base32-encoded string (case-insensitive, whitespace and trailing `=` ignored).
+ * @returns {Buffer} Decoded bytes.
+ * @throws {Error} If the input contains characters outside the Base32 alphabet.
+ */
 export function base32Decode(str) {
   const clean = String(str).toUpperCase().replace(/=+$/g, '').replace(/\s+/g, '');
   let bits = 0;
@@ -237,10 +295,26 @@ export function base32Decode(str) {
   return Buffer.from(bytes);
 }
 
+/**
+ * Generates a random 160-bit Base32-encoded TOTP secret.
+ *
+ * @returns {string} Base32-encoded TOTP shared secret.
+ */
 export function generateTotpSecret() {
   return base32Encode(randomBytes(20));
 }
 
+/**
+ * Computes an RFC 6238 HMAC-SHA1 TOTP code for the given Base32 secret.
+ *
+ * @param {string} secret - Base32-encoded shared secret.
+ * @param {object} [options] - TOTP generation options.
+ * @param {number} [options.stepSeconds=30] - Time-step duration in seconds.
+ * @param {number} [options.digits=6] - Number of decimal digits in the output code.
+ * @param {number} [options.nowMs] - Timestamp in milliseconds (defaults to `Date.now()`).
+ * @param {number} [options.offsetSteps=0] - Time-step offset for clock-skew checks.
+ * @returns {string} Zero-padded numeric TOTP code.
+ */
 export function generateTotpCode(secret, { stepSeconds = 30, digits = 6, nowMs = Date.now(), offsetSteps = 0 } = {}) {
   const key = base32Decode(secret);
   const counter = Math.floor(nowMs / 1000 / stepSeconds) + offsetSteps;
@@ -258,6 +332,16 @@ export function generateTotpCode(secret, { stepSeconds = 30, digits = 6, nowMs =
   return String(code).padStart(digits, '0');
 }
 
+/**
+ * Verifies a 6-digit TOTP candidate code against a secret within a configurable time-step window.
+ *
+ * @param {string} secret - Base32-encoded shared secret.
+ * @param {string} candidateCode - User-supplied 6-digit TOTP code.
+ * @param {object} [options] - Verification options.
+ * @param {number} [options.window=1] - Number of adjacent time steps allowed on either side.
+ * @param {number} [options.nowMs] - Current timestamp in milliseconds.
+ * @returns {boolean} True if the code matches any step in `[-window, +window]`.
+ */
 export function verifyTotpCode(secret, candidateCode, { window = 1, nowMs = Date.now() } = {}) {
   if (!secret || typeof candidateCode !== 'string') return false;
   const normalized = candidateCode.replace(/\s+/g, '');
@@ -275,11 +359,26 @@ export function verifyTotpCode(secret, candidateCode, { window = 1, nowMs = Date
 }
 
 // Brute-force lockout helpers
+/**
+ * Checks whether a user account is currently locked due to repeated failed logins.
+ *
+ * @param {object|null} user - User record containing `locked_until`.
+ * @param {number} [nowMs] - Current timestamp in milliseconds.
+ * @returns {boolean} True if the lockout expiration timestamp is in the future.
+ */
 export function isAccountLocked(user, nowMs = Date.now()) {
   if (!user || !user.locked_until) return false;
   return Number(user.locked_until) > nowMs;
 }
 
+/**
+ * Increments a user's failed login counter and locks the account once the threshold is reached.
+ *
+ * @param {object} db - Database instance returned by `createDatabase`.
+ * @param {object} user - Target user record.
+ * @param {number} [nowMs] - Current timestamp in milliseconds.
+ * @returns {{ failedAttempts: number, lockedUntil: number|null }} Updated lockout state.
+ */
 export function recordFailedLogin(db, user, nowMs = Date.now()) {
   const nextAttempts = Number(user.failed_login_attempts || 0) + 1;
   const lockedUntil =
@@ -291,15 +390,37 @@ export function recordFailedLogin(db, user, nowMs = Date.now()) {
   return { failedAttempts: nextAttempts, lockedUntil };
 }
 
+/**
+ * Clears a user's failed login attempt counter and any active lockout timestamp.
+ *
+ * @param {object} db - Database instance returned by `createDatabase`.
+ * @param {string} userId - User UUID.
+ */
 export function resetFailedLogins(db, userId) {
   db.updateUserLoginSecurity(userId, { failedAttempts: 0, lockedUntil: null });
 }
 
 // RBAC guard
+/**
+ * Evaluates whether a workspace role satisfies a minimum required role rank.
+ *
+ * @param {string} role - Actual role assigned to the user (`member`, `admin`, or `owner`).
+ * @param {string} minRole - Minimum required role.
+ * @returns {boolean} True if `role` meets or exceeds `minRole`.
+ */
 export function hasRole(role, minRole) {
   return (ROLE_RANK[role] || 0) >= (ROLE_RANK[minRole] || Number.MAX_SAFE_INTEGER);
 }
 
+/**
+ * Verifies that a user belongs to a workspace and holds at least the required role.
+ *
+ * @param {object} db - Database instance returned by `createDatabase`.
+ * @param {string} workspaceId - Target workspace UUID.
+ * @param {string} userId - Authenticated user UUID.
+ * @param {string} [minRole='member'] - Minimum required workspace role.
+ * @returns {{ ok: true, membership: object } | { ok: false, statusCode: 403, error: string }} Authorization result.
+ */
 export function requireWorkspaceRole(db, workspaceId, userId, minRole = 'member') {
   const membership = db.getMembership(workspaceId, userId);
   if (!membership) {
@@ -316,10 +437,21 @@ export function requireWorkspaceRole(db, workspaceId, userId, minRole = 'member'
 }
 
 // API Key generation & hashing
+/**
+ * Computes the SHA-256 hex digest of a raw API key for secure storage and lookup.
+ *
+ * @param {string} rawKey - Plaintext API key.
+ * @returns {string} Lowercase hexadecimal SHA-256 hash.
+ */
 export function hashApiKey(rawKey) {
   return createHash('sha256').update(String(rawKey)).digest('hex');
 }
 
+/**
+ * Generates a new prefixed API key along with its display prefix and SHA-256 hash.
+ *
+ * @returns {{ rawKey: string, keyPrefix: string, keyHash: string }} Newly generated key material.
+ */
 export function generateApiKey() {
   const secretPart = randomBytes(24).toString('hex');
   const rawKey = `dk_live_${secretPart}`;

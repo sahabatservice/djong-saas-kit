@@ -21,6 +21,12 @@ import { DASHBOARD_CSS, DASHBOARD_JS, renderDashboardHtml } from './ui.js';
 
 const MAX_BODY_BYTES = 1024 * 1024; // 1 MiB
 
+/**
+ * Attaches strict security headers (CSP, HSTS, frame protection, MIME sniffing,
+ * referrer, and permissions policies) to an HTTP response.
+ *
+ * @param {import('node:http').ServerResponse} res - Outgoing HTTP response object.
+ */
 function applySecurityHeaders(res) {
   res.setHeader(
     'Content-Security-Policy',
@@ -33,18 +39,40 @@ function applySecurityHeaders(res) {
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
 }
 
+/**
+ * Serializes a value as JSON and sends it with security headers.
+ *
+ * @param {import('node:http').ServerResponse} res - Outgoing HTTP response object.
+ * @param {number} statusCode - HTTP status code.
+ * @param {*} data - JSON-serializable response payload.
+ */
 function sendJson(res, statusCode, data) {
   applySecurityHeaders(res);
   res.writeHead(statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(data));
 }
 
+/**
+ * Sends a text or static asset response with security headers and an explicit content type.
+ *
+ * @param {import('node:http').ServerResponse} res - Outgoing HTTP response object.
+ * @param {number} statusCode - HTTP status code.
+ * @param {string} contentType - MIME content type header value.
+ * @param {string|Buffer} body - Response body content.
+ */
 function sendText(res, statusCode, contentType, body) {
   applySecurityHeaders(res);
   res.writeHead(statusCode, { 'Content-Type': contentType });
   res.end(body);
 }
 
+/**
+ * Reads the complete raw request body into a `Buffer`, enforcing the 1 MiB size limit.
+ *
+ * @param {import('node:http').IncomingMessage} req - Incoming HTTP request stream.
+ * @returns {Promise<Buffer>} Complete request body bytes.
+ * @throws {Error} With `statusCode = 413` if the body exceeds `MAX_BODY_BYTES`.
+ */
 async function readRawBody(req) {
   const chunks = [];
   let total = 0;
@@ -60,6 +88,13 @@ async function readRawBody(req) {
   return Buffer.concat(chunks);
 }
 
+/**
+ * Reads and parses a JSON request body, returning an empty object for empty payloads.
+ *
+ * @param {import('node:http').IncomingMessage} req - Incoming HTTP request stream.
+ * @returns {Promise<object>} Parsed JSON payload.
+ * @throws {Error} With `statusCode = 400` if the payload is not valid JSON, or `413` if too large.
+ */
 async function readJsonBody(req) {
   const raw = await readRawBody(req);
   if (raw.length === 0) return {};
@@ -72,6 +107,12 @@ async function readJsonBody(req) {
   }
 }
 
+/**
+ * Extracts the client IP address from `X-Forwarded-For` or the underlying socket.
+ *
+ * @param {import('node:http').IncomingMessage} req - Incoming HTTP request.
+ * @returns {string|null} Client IP address, or `null` if unavailable.
+ */
 function getClientIp(req) {
   const fwd = req.headers['x-forwarded-for'];
   if (typeof fwd === 'string' && fwd.trim()) {
@@ -80,6 +121,12 @@ function getClientIp(req) {
   return req.socket?.remoteAddress || null;
 }
 
+/**
+ * Extracts the Bearer token from the request `Authorization` header.
+ *
+ * @param {import('node:http').IncomingMessage} req - Incoming HTTP request.
+ * @returns {string|null} Bearer token string, or `null` if absent or malformed.
+ */
 function getBearerToken(req) {
   const authHeader = req.headers.authorization;
   if (typeof authHeader !== 'string') return null;
@@ -87,6 +134,12 @@ function getBearerToken(req) {
   return match ? match[1].trim() : null;
 }
 
+/**
+ * Strips sensitive fields from a database user row before returning it to API clients.
+ *
+ * @param {object|null} user - Raw user record from SQLite.
+ * @returns {{ id: string, email: string, name: string, totpEnabled: boolean, createdAt: string }|null} Public user representation or `null`.
+ */
 function sanitizeUser(user) {
   if (!user) return null;
   return {
@@ -98,6 +151,12 @@ function sanitizeUser(user) {
   };
 }
 
+/**
+ * Generates a URL-safe workspace slug with a random 5-character suffix.
+ *
+ * @param {string} name - Human-readable workspace name.
+ * @returns {string} Unique-ish lowercase slug.
+ */
 function slugifyWorkspace(name) {
   const base = String(name || 'workspace')
     .toLowerCase()
@@ -108,6 +167,18 @@ function slugifyWorkspace(name) {
   return `${base || 'workspace'}-${suffix}`;
 }
 
+/**
+ * Creates and wires the multi-tenant Djong SaaS HTTP server, SQLite database,
+ * JWT authentication manager, SSE live stream, billing webhooks, and MCP endpoint.
+ *
+ * @param {object} [options={}] - Server configuration overrides.
+ * @param {string} [options.nodeEnv] - Runtime environment (`development`, `production`, etc.).
+ * @param {string} [options.dbPath] - SQLite database file path or `:memory:`.
+ * @param {string} [options.secret] - JWT signing secret (defaults to `DJONG_SECRET`).
+ * @param {string} [options.billingWebhookSecret] - Billing webhook HMAC secret (defaults to `BILLING_WEBHOOK_SECRET`).
+ * @param {string} [options.mcpAuthToken] - Optional Bearer token protecting `/__djong/mcp`.
+ * @returns {{ server: import('node:http').Server, db: object, auth: object, config: object, broadcastEvent: Function, listen: Function, close: Function }} Configured SaaS server handle.
+ */
 export function createSaaSServer(options = {}) {
   const nodeEnv = options.nodeEnv ?? process.env.NODE_ENV ?? 'development';
   const dbPath = options.dbPath ?? process.env.DB_PATH ?? './data/saas.sqlite';

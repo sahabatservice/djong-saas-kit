@@ -64,10 +64,26 @@ const TOOLS = [
   },
 ];
 
+/**
+ * Builds a JSON-RPC 2.0 success response object.
+ *
+ * @param {string|number|null} id - Request identifier echoed in the response.
+ * @param {*} result - Result payload for the completed method call.
+ * @returns {{ jsonrpc: '2.0', id: string|number|null, result: * }} Formatted JSON-RPC response.
+ */
 function jsonRpcResult(id, result) {
   return { jsonrpc: '2.0', id: id ?? null, result };
 }
 
+/**
+ * Builds a JSON-RPC 2.0 error response object.
+ *
+ * @param {string|number|null} id - Request identifier echoed in the response.
+ * @param {number} code - Standard or application-defined JSON-RPC error code.
+ * @param {string} message - Human-readable error description.
+ * @param {*} [data] - Optional additional error details.
+ * @returns {{ jsonrpc: '2.0', id: string|number|null, error: { code: number, message: string, data?: * } }} Formatted JSON-RPC error response.
+ */
 function jsonRpcError(id, code, message, data = undefined) {
   const error = { code, message };
   if (data !== undefined) {
@@ -76,6 +92,15 @@ function jsonRpcError(id, code, message, data = undefined) {
   return { jsonrpc: '2.0', id: id ?? null, error };
 }
 
+/**
+ * Processes an incoming MCP JSON-RPC 2.0 request against the SaaS database.
+ * Supports `initialize`, `notifications/initialized`, `ping`, `tools/list`, and `tools/call`.
+ *
+ * @param {object} params - Handler input parameters.
+ * @param {object} params.db - Database instance returned by `createDatabase`.
+ * @param {object} params.body - Parsed JSON-RPC 2.0 request payload.
+ * @returns {{ statusCode: number, payload: object|null }} HTTP status code and JSON-RPC response payload (or `null` for notifications).
+ */
 export function handleMcpRequest({ db, body }) {
   if (!body || typeof body !== 'object' || body.jsonrpc !== '2.0' || typeof body.method !== 'string') {
     return {

@@ -697,6 +697,11 @@ export const DASHBOARD_JS = `
 })();
 `;
 
+/**
+ * Renders the standalone HTML document for the Djong SaaS Kit dashboard UI.
+ *
+ * @returns {string} Complete HTML5 markup referencing the dashboard stylesheet and script assets.
+ */
 export function renderDashboardHtml() {
   return `<!DOCTYPE html>
 <html lang="en" data-theme="dark">

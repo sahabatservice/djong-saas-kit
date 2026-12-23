@@ -3,6 +3,13 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
+/**
+ * Opens or initializes the SQLite database using Node's built-in `node:sqlite`,
+ * runs schema migrations, and returns a repository interface for all SaaS entities.
+ *
+ * @param {string} [dbPath=':memory:'] - File path for the SQLite database, or `':memory:'` for an ephemeral instance.
+ * @returns {object} Database repository object with the underlying `sqlite` handle and CRUD methods.
+ */
 export function createDatabase(dbPath = ':memory:') {
   if (dbPath !== ':memory:') {
     mkdirSync(dirname(dbPath), { recursive: true });

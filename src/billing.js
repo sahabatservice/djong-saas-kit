@@ -24,10 +24,27 @@ export const PLAN_LIMITS = Object.freeze({
   }),
 });
 
+/**
+ * Returns the quota and pricing configuration for a given subscription plan,
+ * defaulting to the `free` plan when unrecognized.
+ *
+ * @param {string} plan - Plan identifier (`free`, `pro`, or `enterprise`).
+ * @returns {{ name: string, priceMonthlyUsd: number, maxMembers: number, maxApiKeys: number, maxMonthlyEvents: number }} Frozen plan configuration object.
+ */
 export function getPlanConfig(plan) {
   return PLAN_LIMITS[plan] || PLAN_LIMITS.free;
 }
 
+/**
+ * Generates an HMAC-SHA256 webhook signature header for a raw payload.
+ * Produces a Stripe-style `t=<timestamp>,v1=<hex>` signature when a timestamp is supplied,
+ * or `sha256=<hex>` otherwise.
+ *
+ * @param {Buffer|string} rawBody - Raw request body to sign.
+ * @param {string} secret - Shared webhook signing secret.
+ * @param {number|string|null} [timestamp=null] - Optional Unix timestamp in seconds for replay-protected signatures.
+ * @returns {string} Formatted signature header value.
+ */
 export function signWebhookPayload(rawBody, secret, timestamp = null) {
   const bodyStr = Buffer.isBuffer(rawBody) ? rawBody.toString('utf8') : String(rawBody);
   if (timestamp !== null && timestamp !== undefined) {
@@ -40,6 +57,19 @@ export function signWebhookPayload(rawBody, secret, timestamp = null) {
   return `sha256=${sig}`;
 }
 
+/**
+ * Verifies an incoming webhook HMAC-SHA256 signature in constant time.
+ * Supports Stripe-style timestamped signatures (`t=...,v1=...`) with replay tolerance
+ * as well as `sha256=<hex>` and raw hex digests.
+ *
+ * @param {Buffer|string} rawBody - Raw webhook request body.
+ * @param {string} signatureHeader - Signature header value from the incoming request.
+ * @param {string} secret - Shared webhook signing secret.
+ * @param {object} [options] - Verification timing options.
+ * @param {number} [options.toleranceSec=300] - Maximum allowed timestamp skew in seconds.
+ * @param {number} [options.nowSec] - Current Unix timestamp in seconds.
+ * @returns {boolean} True if the signature is valid and within the allowed time window.
+ */
 export function verifyWebhookSignature(rawBody, signatureHeader, secret, { toleranceSec = 300, nowSec = Math.floor(Date.now() / 1000) } = {}) {
   if (!signatureHeader || typeof signatureHeader !== 'string' || !secret) {
     return false;
@@ -70,6 +100,13 @@ export function verifyWebhookSignature(rawBody, signatureHeader, secret, { toler
   return constantTimeHexEqual(expectedHex, providedHex);
 }
 
+/**
+ * Compares two hexadecimal digest strings in constant time to prevent timing attacks.
+ *
+ * @param {string} expectedHex - Expected lowercase or uppercase hex string.
+ * @param {string} providedHex - Caller-supplied hex string to validate.
+ * @returns {boolean} True if both strings are valid equal-length hex digests with identical bytes.
+ */
 function constantTimeHexEqual(expectedHex, providedHex) {
   if (typeof providedHex !== 'string' || !/^[a-f0-9]+$/i.test(providedHex)) {
     return false;
@@ -82,6 +119,12 @@ function constantTimeHexEqual(expectedHex, providedHex) {
   return timingSafeEqual(a, b);
 }
 
+/**
+ * Normalizes a raw plan identifier to a supported plan name (`free`, `pro`, or `enterprise`).
+ *
+ * @param {string} rawPlan - Unnormalized plan name from a webhook or external payload.
+ * @returns {'free'|'pro'|'enterprise'|null} Normalized plan name, or `null` if unrecognized.
+ */
 function normalizePlanName(rawPlan) {
   const val = String(rawPlan || '').toLowerCase().trim();
   if (val === 'pro' || val === 'enterprise' || val === 'free') {
@@ -174,6 +217,19 @@ export function normalizeWebhookEvent(payload, providerHint = '') {
   };
 }
 
+/**
+ * Validates, deduplicates, and applies an incoming billing provider webhook,
+ * updating the workspace subscription and recording an audit log entry.
+ *
+ * @param {object} params - Webhook processing inputs.
+ * @param {object} params.db - Database instance returned by `createDatabase`.
+ * @param {Buffer|string} params.rawBody - Raw HTTP request body bytes.
+ * @param {Record<string, string>} params.headers - Lowercase HTTP request headers.
+ * @param {string} params.secret - Shared HMAC webhook signing secret.
+ * @param {string|null} [params.ipAddress=null] - Originating client IP address for audit logging.
+ * @param {Function|null} [params.onEvent=null] - Optional callback invoked with `(eventName, payload)` on success.
+ * @returns {{ ok: boolean, statusCode: number, eventId?: string, subscription?: object, error?: string, code?: string }} Processing outcome.
+ */
 export function processBillingWebhook({ db, rawBody, headers, secret, ipAddress = null, onEvent = null }) {
   const sigHeader =
     headers['x-djong-signature'] ||
@@ -293,6 +349,14 @@ export function processBillingWebhook({ db, rawBody, headers, secret, ipAddress 
   };
 }
 
+/**
+ * Aggregates a workspace's active subscription plan, configured limits, current resource usage,
+ * and remaining quota allowance.
+ *
+ * @param {object} db - Database instance returned by `createDatabase`.
+ * @param {string} workspaceId - Target workspace UUID.
+ * @returns {{ plan: string, status: string, provider: string, limits: object, usage: { members: number, apiKeys: number, auditEvents: number }, remaining: { members: number, apiKeys: number } }} Plan usage summary.
+ */
 export function getWorkspacePlanUsage(db, workspaceId) {
   const subscription = db.getSubscription(workspaceId) || {
     workspace_id: workspaceId,
@@ -322,6 +386,14 @@ export function getWorkspacePlanUsage(db, workspaceId) {
   };
 }
 
+/**
+ * Checks whether a workspace has remaining plan quota to add another resource of the given type.
+ *
+ * @param {object} db - Database instance returned by `createDatabase`.
+ * @param {string} workspaceId - Target workspace UUID.
+ * @param {'members'|'apiKeys'|string} resource - Resource type to check against plan limits.
+ * @returns {{ allowed: boolean, plan: string, status: string, provider: string, limits: object, usage: object, remaining: object }} Quota check result with full usage summary.
+ */
 export function checkPlanQuota(db, workspaceId, resource) {
   const summary = getWorkspacePlanUsage(db, workspaceId);
   if (resource === 'members') {
