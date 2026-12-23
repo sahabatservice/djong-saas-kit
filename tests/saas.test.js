@@ -1,8 +1,8 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createSaaSServer } from '../src/server.js';
-import { generateTotpCode } from '../src/auth.js';
-import { signWebhookPayload } from '../src/billing.js';
+import { generateTotpCode, hasRole } from '../src/auth.js';
+import { getPlanConfig, signWebhookPayload } from '../src/billing.js';
 
 describe('djong-saas-kit integration suite', () => {
   let app;
@@ -376,5 +376,49 @@ describe('djong-saas-kit integration suite', () => {
       headers: { 'x-api-key': createdApiKeyRaw },
     });
     assert.equal(verifyAfterRevoke.status, 401);
+  });
+
+  it('7. Hardening: resists prototype lookup in plan/role helpers and enforces timing-safe MCP bearer auth', async () => {
+    assert.equal(getPlanConfig('constructor').name, 'Free');
+    assert.equal(getPlanConfig('__proto__').name, 'Free');
+    assert.equal(hasRole('constructor', 'member'), false);
+    assert.equal(hasRole('owner', 'constructor'), false);
+
+    // Malformed percent-encoding in route param returns 400 (not 500)
+    const badParam = await requestJson('/api/workspaces/%E0%A4%A/members', {
+      method: 'POST',
+      token: ownerToken,
+      body: { email: 'x@example.com', role: 'member' },
+    });
+    assert.equal(badParam.status, 400);
+
+    // Timing-safe MCP bearer token enforcement
+    const secured = createSaaSServer({
+      nodeEnv: 'test',
+      dbPath: ':memory:',
+      secret: 'test-jwt-secret-0123456789abcdef',
+      billingWebhookSecret: webhookSecret,
+      mcpAuthToken: 'mcp-secret-token-value',
+    });
+    const addr = await secured.listen(0, '127.0.0.1');
+    try {
+      const mcpUrl = `http://${addr.host}:${addr.port}/__djong/mcp`;
+      const badRes = await fetch(mcpUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer wrong-token' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+      });
+      assert.equal(badRes.status, 401);
+
+      const okRes = await fetch(mcpUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer mcp-secret-token-value' },
+        body: '{"jsonrpc":"2.0","id":2,"method":"ping","__proto__":{"polluted":true}}',
+      });
+      assert.equal(okRes.status, 200);
+      assert.equal(({}).polluted, undefined);
+    } finally {
+      await secured.close();
+    }
   });
 });

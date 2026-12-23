@@ -31,8 +31,23 @@ export const PLAN_LIMITS = Object.freeze({
  * @param {string} plan - Plan identifier (`free`, `pro`, or `enterprise`).
  * @returns {{ name: string, priceMonthlyUsd: number, maxMembers: number, maxApiKeys: number, maxMonthlyEvents: number }} Frozen plan configuration object.
  */
+const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function sanitizeJson(value) {
+  if (Array.isArray(value)) return value.map(sanitizeJson);
+  if (value && typeof value === 'object') {
+    const clean = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (DANGEROUS_KEYS.has(k)) continue;
+      clean[k] = sanitizeJson(v);
+    }
+    return clean;
+  }
+  return value;
+}
+
 export function getPlanConfig(plan) {
-  return PLAN_LIMITS[plan] || PLAN_LIMITS.free;
+  return Object.hasOwn(PLAN_LIMITS, plan) ? PLAN_LIMITS[plan] : PLAN_LIMITS.free;
 }
 
 /**
@@ -249,7 +264,7 @@ export function processBillingWebhook({ db, rawBody, headers, secret, ipAddress 
 
   let parsed;
   try {
-    parsed = JSON.parse(Buffer.isBuffer(rawBody) ? rawBody.toString('utf8') : String(rawBody));
+    parsed = sanitizeJson(JSON.parse(Buffer.isBuffer(rawBody) ? rawBody.toString('utf8') : String(rawBody)));
   } catch {
     return {
       ok: false,

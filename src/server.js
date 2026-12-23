@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { createDatabase } from './db.js';
@@ -95,11 +96,44 @@ async function readRawBody(req) {
  * @returns {Promise<object>} Parsed JSON payload.
  * @throws {Error} With `statusCode = 400` if the payload is not valid JSON, or `413` if too large.
  */
+const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function sanitizeJson(value) {
+  if (Array.isArray(value)) return value.map(sanitizeJson);
+  if (value && typeof value === 'object') {
+    const clean = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (DANGEROUS_KEYS.has(k)) continue;
+      clean[k] = sanitizeJson(v);
+    }
+    return clean;
+  }
+  return value;
+}
+
+function timingSafeStringEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return timingSafeEqual(bufA, bufB);
+}
+
+function safeDecodeParam(raw) {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    const err = new Error('Invalid URL parameter encoding.');
+    err.statusCode = 400;
+    throw err;
+  }
+}
+
 async function readJsonBody(req) {
   const raw = await readRawBody(req);
   if (raw.length === 0) return {};
   try {
-    return JSON.parse(raw.toString('utf8'));
+    return sanitizeJson(JSON.parse(raw.toString('utf8')));
   } catch {
     const err = new Error('Invalid JSON request body.');
     err.statusCode = 400;
@@ -296,7 +330,7 @@ export function createSaaSServer(options = {}) {
       if (method === 'POST' && pathname === '/__djong/mcp') {
         if (mcpAuthToken) {
           const bearer = getBearerToken(req);
-          if (bearer !== mcpAuthToken) {
+          if (!timingSafeStringEqual(bearer, mcpAuthToken)) {
             return sendJson(res, 401, { error: 'Unauthorized MCP request.' });
           }
         }
@@ -493,7 +527,7 @@ export function createSaaSServer(options = {}) {
       if (method === 'POST' && memberMatch) {
         const session = authenticateRequest(req);
         if (!session) return sendJson(res, 401, { error: 'Authentication required.' });
-        const workspaceId = decodeURIComponent(memberMatch[1]);
+        const workspaceId = safeDecodeParam(memberMatch[1]);
         const guard = requireWorkspaceRole(db, workspaceId, session.user.id, 'admin');
         if (!guard.ok) return sendJson(res, guard.statusCode, { error: guard.error });
 
@@ -609,7 +643,7 @@ export function createSaaSServer(options = {}) {
       if (method === 'DELETE' && keyDeleteMatch) {
         const session = authenticateRequest(req);
         if (!session) return sendJson(res, 401, { error: 'Authentication required.' });
-        const keyId = decodeURIComponent(keyDeleteMatch[1]);
+        const keyId = safeDecodeParam(keyDeleteMatch[1]);
         const workspaceId = url.searchParams.get('workspaceId') || '';
         if (!workspaceId) return sendJson(res, 400, { error: 'workspaceId query parameter is required.' });
 

@@ -409,7 +409,9 @@ export function resetFailedLogins(db, userId) {
  * @returns {boolean} True if `role` meets or exceeds `minRole`.
  */
 export function hasRole(role, minRole) {
-  return (ROLE_RANK[role] || 0) >= (ROLE_RANK[minRole] || Number.MAX_SAFE_INTEGER);
+  const actual = Object.hasOwn(ROLE_RANK, role) ? ROLE_RANK[role] : 0;
+  const required = Object.hasOwn(ROLE_RANK, minRole) ? ROLE_RANK[minRole] : Number.MAX_SAFE_INTEGER;
+  return actual >= required;
 }
 
 /**
